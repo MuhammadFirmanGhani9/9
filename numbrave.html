@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Number Chess 9x9 - Hard AI</title>
+<style>
+body {
+    margin: 0; font-family: 'Courier New', Courier, monospace; background: #000; color: #fff;
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-start; min-height: 100vh;
+}
+#info { padding: 15px; font-size: 16px; border-bottom: 1px solid #333; margin-bottom: 10px; width: 100%; text-align: center; background: #0a0a0a; }
+#status-container { display: flex; gap: 20px; margin-bottom: 10px; }
+.status-box { padding: 5px 15px; border: 1px solid #444; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; }
+.sniping-active { border-color: #ff0000; color: #ff0000; box-shadow: 0 0 10px #ff0000; animation: blink 1s infinite; }
+@keyframes blink { 50% { opacity: 0.5; } }
+
+#notif { 
+    height: 40px; font-size: 13px; color: #888; text-align: center; margin-bottom: 15px; 
+    max-width: 500px; font-style: italic; display: flex; align-items: center; justify-content: center;
+}
+.game-container { display: flex; flex-direction: column; align-items: center; }
+.board-row { display: flex; flex-direction: row; }
+.label-col { width: 35px; height: 30px; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #555; }
+.label-row { width: 25px; height: 35px; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #555; }
+.corner { width: 25px; height: 25px; }
+#board { display: grid; grid-template-columns: repeat(9, 35px); grid-template-rows: repeat(9, 35px); gap: 1px; background: #222; border: 2px solid #fff; }
+.cell { 
+    width: 35px; height: 35px; background: #000; display: flex; align-items: center; justify-content: center; 
+    color: #fff; font-weight: bold; font-size: 14px; cursor: pointer; user-select: none; transition: 0.2s;
+}
+.cell.player { background: #fff; color: #000; }
+.cell.ai { background: #333; color: #fff; border: 1px solid #555; box-sizing: border-box; }
+.cell.selected { background: #ff0 !important; color: #000 !important; }
+.zone-ai { background: #120a0a; }
+.zone-player { background: #0a0a12; }
+.zone-neutral { background: #111; border-top: 1px dashed #444; border-bottom: 1px dashed #444; }
+
+/* Modal Styles */
+#gameOverModal {
+    display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    background: #000; z-index: 100; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center;
+}
+.stat-line { font-size: 18px; margin: 10px 0; color: #bbb; }
+.stat-val { color: #fff; font-weight: bold; }
+button { margin-top: 30px; padding: 10px 20px; background: #fff; border: none; cursor: pointer; font-weight: bold; }
+</style>
+</head>
+<body>
+
+<div id="info">TURN: <span id="turn">PLAYER</span> | TIME: <span id="time">270</span></div>
+
+<div id="status-container">
+    <div id="sniping-status" class="status-box">Sniping: Inactive</div>
+</div>
+
+<div id="notif">Sistem Inisialisasi Berhasil.</div>
+
+<div class="game-container">
+    <div class="board-row">
+        <div class="corner"></div>
+        <div class="label-col">A</div><div class="label-col">B</div><div class="label-col">C</div>
+        <div class="label-col">D</div><div class="label-col">E</div><div class="label-col">F</div>
+        <div class="label-col">G</div><div class="label-col">H</div><div class="label-col">I</div>
+    </div>
+    <div class="board-row">
+        <div>
+            <div class="label-row">1</div><div class="label-row">2</div><div class="label-row">3</div>
+            <div class="label-row">4</div><div class="label-row">5</div><div class="label-row">6</div>
+            <div class="label-row">7</div><div class="label-row">8</div><div class="label-row">9</div>
+        </div>
+        <div id="board"></div>
+    </div>
+</div>
+
+<div id="gameOverModal">
+    <h1>MISSION TERMINATED</h1>
+    <div id="stats"></div>
+    <button onclick="location.reload()">REDEPLOY</button>
+</div>
+
+<script>
+const boardEl=document.getElementById('board');
+const notifEl=document.getElementById('notif');
+const snipingEl=document.getElementById('sniping-status');
+let board=[];
+let selected=null;
+let turn='player';
+let time=270;
+let isGameOver = false;
+
+// Statistics
+let stats = { kill: 0, fusion: 0, maxVal: 0 };
+
+const getCoord = (r, c) => (r + 1) + String.fromCharCode(65 + c);
+
+function logAction(msg) { notifEl.textContent = msg; }
+
+function shuffle(array) {
+    for (let i = array.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [array[i], array[j]] = [array[j], array[i]];
+    }
+    return array;
+}
+
+function init(){
+    board=[]; boardEl.innerHTML='';
+    for(let r=0;r<9;r++){
+        board[r]=[];
+        for(let c=0;c<9;c++){
+            let cell=document.createElement('div');
+            cell.className='cell';
+            cell.onclick=()=>clickCell(r,c);
+            boardEl.appendChild(cell);
+            board[r][c]=null;
+        }
+    }
+    
+    // Acak urutan pion 1-9
+    let p1Nums = shuffle([1,2,3,4,5,6,7,8,9,1,2,3,4,5,6,7,8,9,1,2,3,4,5,6,7,8,9]).slice(0,27);
+    let aiNums = shuffle([1,2,3,4,5,6,7,8,9,1,2,3,4,5,6,7,8,9,1,2,3,4,5,6,7,8,9]).slice(0,27);
+
+    let idx = 0;
+    for(let r=0;r<3;r++) for(let c=0;c<9;c++) board[r][c]={v:aiNums[idx++],p:'ai'};
+    idx = 0;
+    for(let r=6;r<9;r++) for(let c=0;c<9;c++) board[r][c]={v:p1Nums[idx++],p:'player'};
+    
+    updateStats(0);
+    render();
+}
+
+function render(){
+    let snipingCount = 0;
+    for(let r=0;r<9;r++){
+        for(let c=0;c<9;c++){
+            let cell=boardEl.children[r*9+c];
+            cell.className='cell';
+            if(r<4) cell.classList.add('zone-ai');
+            else if(r===4) cell.classList.add('zone-neutral');
+            else cell.classList.add('zone-player');
+            
+            let p=board[r][c];
+            cell.textContent=p ? p.v : '';
+            if(p) {
+                cell.classList.add(p.p);
+                if(r === 4 && p.p === 'player') snipingCount++;
+            }
+            if(selected && selected.r===r && selected.c===c) cell.classList.add('selected');
+        }
+    }
+    
+    if(snipingCount > 0) {
+        snipingEl.textContent = `Sniping: ACTIVE (${snipingCount})`;
+        snipingEl.classList.add('sniping-active');
+    } else {
+        snipingEl.textContent = `Sniping: Inactive`;
+        snipingEl.classList.remove('sniping-active');
+    }
+}
+
+function clickCell(r,c){
+    if(turn !== 'player' || isGameOver) return;
+    let target = board[r][c];
+    if(!selected){
+        if(target && target.p === 'player') selected = {r,c};
+    } else {
+        if (selected.r === r && selected.c === c) selected = null;
+        else { handleAction(selected.r, selected.c, r, c, 'player'); selected = null; }
+    }
+    render();
+}
+
+function handleAction(r1,c1,r2,c2, side){
+    let a = board[r1][c1];
+    let b = board[r2][c2];
+    let dist = Math.max(Math.abs(r1-r2), Math.abs(c1-c2));
+    let coord = getCoord(r2, c2);
+
+    // Logika Jarak: Baris 5 (index 4) punya jangkauan sniper
+    if(r1 === 4 || r2 === 4){ if(dist > 4) return; } else if(dist > 1) return;
+
+    if(!b){
+        board[r2][c2] = a; board[r1][c1] = null;
+        endTurn();
+    } else if(b.p === side){
+        // Cek Syarat Fusion Spesial Baris 5
+        let isSpecialFusion = (r1 === 4 && r2 === 4 && Math.abs(c1-c2) === 1);
+        
+        if(b.v === a.v){
+            let newVal = a.v * 3;
+            logAction(`${side === 'player' ? 'Player' : 'Lawan'} : Fusion 3n -> ${newVal} di ${coord}`);
+            board[r2][c2] = {v: newVal, p: side};
+            board[r1][c1] = null;
+            stats.fusion++;
+            updateStats(newVal);
+            endTurn();
+        } else if(isSpecialFusion) {
+            let newVal = a.v + b.v;
+            logAction(`${side === 'player' ? 'Player' : 'Lawan'} : Neutral Fusion -> ${newVal} di ${coord}`);
+            board[r2][c2] = {v: newVal, p: side};
+            board[r1][c1] = null;
+            stats.fusion++;
+            updateStats(newVal);
+            endTurn();
+        }
+    } else {
+        combat(r1,c1,r2,c2, side);
+        endTurn();
+    }
+}
+
+function combat(r1,c1,r2,c2, side){
+    let a=board[r1][c1]; let b=board[r2][c2];
+    let subject = side === 'player' ? 'Player' : 'Lawan';
+    if(a.v > b.v){
+        logAction(`${subject} melumat bidak lawan di ${getCoord(r2,c2)}`);
+        a.v += b.v; board[r2][c2] = a; board[r1][c1] = null;
+        if(side==='player') stats.kill++;
+        updateStats(a.v);
+    } else if(a.v === b.v){
+        logAction(`Annihilation di ${getCoord(r2,c2)}`);
+        board[r1][c1] = null; board[r2][c2] = null;
+    } else {
+        logAction(`Serangan ${subject} dipatahkan di ${getCoord(r2,c2)}`);
+        b.v += a.v; board[r1][c1] = null;
+        updateStats(b.v);
+    }
+}
+
+function ai(){
+    let moves = [];
+    for(let r=0; r<9; r++) {
+        for(let c=0; c<9; c++){
+            let p = board[r][c];
+            if(p && p.p === 'ai'){
+                // AI scan area (sesuai jangkauan sniping jika di baris 5)
+                let range = (r === 4) ? 4 : 1;
+                for(let dr=-range; dr<=range; dr++) {
+                    for(let dc=-range; dc<=range; dc++){
+                        let nr = r+dr, nc = c+dc;
+                        if(nr>=0 && nr<9 && nc>=0 && nc<9 && (dr!==0 || dc!==0)){
+                            let target = board[nr][nc];
+                            let score = 0;
+                            
+                            // Strategi dinamis: tidak hanya maju
+                            score += (nr * 1.5); // Prioritas maju
+                            if(!target) score += 2;
+                            else if(target.p === 'player'){
+                                if(p.v > target.v) score += 50; 
+                                else if(p.v === target.v) score += 20;
+                                else score -= 30;
+                            } else if(target.p === 'ai' && target.v === p.v) {
+                                score += 25;
+                            }
+                            
+                            // Random factor untuk mencegah langkah repetitif
+                            score += Math.random() * 15; 
+                            moves.push({f:[r,c], t:[nr,nc], s:score});
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if(moves.length > 0){
+        moves.sort((a,b) => b.s - a.s);
+        // Ambil salah satu dari 3 langkah terbaik agar tidak monoton
+        let topMoves = moves.slice(0, 3);
+        let m = topMoves[Math.floor(Math.random() * topMoves.length)];
+        handleAction(m.f[0], m.f[1], m.t[0], m.t[1], 'ai');
+    } else {
+        endTurn();
+    }
+}
+
+function updateStats(val) {
+    if(val > stats.maxVal) stats.maxVal = val;
+}
+
+function checkGameOver(){
+    let pCount = 0, aiCount = 0;
+    board.forEach(row => row.forEach(cell => {
+        if(cell){
+            if(cell.p === 'player') pCount++;
+            else aiCount++;
+        }
+    }));
+
+    if(pCount <= 1 || aiCount <= 1 || time <= 0){
+        showGameOver(pCount > aiCount ? "VICTORY" : "DEFEAT");
+    }
+}
+
+function showGameOver(result){
+    isGameOver = true;
+    const modal = document.getElementById('gameOverModal');
+    const statsEl = document.getElementById('stats');
+    modal.style.display = 'flex';
+    statsEl.innerHTML = `
+        <h2 style="color: ${result==='VICTORY'?'#0f0':'#f00'}">${result}</h2>
+        <div class="stat-line">Kills: <span class="stat-val">${stats.kill}</span></div>
+        <div class="stat-line">Fusions: <span class="stat-val">${stats.fusion}</span></div>
+        <div class="stat-line">Highest Number: <span class="stat-val">${stats.maxVal}</span></div>
+        <div class="stat-line">Time Remaining: <span class="stat-val">${time}s</span></div>
+    `;
+}
+
+function endTurn(){
+    checkGameOver();
+    if(isGameOver) return;
+    turn = turn==='player'?'ai':'player';
+    document.getElementById('turn').textContent=turn.toUpperCase();
+    if(turn==='ai') setTimeout(ai, 600);
+    render();
+}
+
+setInterval(()=>{
+    if(isGameOver) return;
+    time--; 
+    document.getElementById('time').textContent=time;
+    if(time<=0) checkGameOver();
+},1000);
+
+init();
+</script>
+</body>
+</html>
